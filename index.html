@@ -523,7 +523,7 @@
       <div class="rail-scroll" id="presets">
     <button class="exp" data-preset="solar">
       <span class="sig"><svg viewBox="0 0 30 30" fill="none" stroke="currentColor"><circle cx="15" cy="15" r="3" fill="currentColor" stroke="none"/><circle cx="15" cy="15" r="7"/><circle cx="15" cy="15" r="11"/><circle cx="22" cy="15" r="1.6" fill="currentColor" stroke="none"/><circle cx="15" cy="4" r="1.3" fill="currentColor" stroke="none"/></svg></span>
-      <span class="exp-name">solar system</span><span class="exp-sub">the real eight</span>
+      <span class="exp-name">solar system</span><span class="exp-sub">true scale + asteroid belt</span>
     </button>
     <button class="exp" data-preset="tatooine">
       <span class="sig"><svg viewBox="0 0 30 30" fill="none" stroke="currentColor"><circle cx="15" cy="15" r="11"/><circle cx="11" cy="14" r="2.6" fill="currentColor" stroke="none"/><circle cx="19" cy="14" r="2.2" fill="currentColor" stroke="none"/><circle cx="4" cy="15" r="1.6" fill="currentColor" stroke="none"/></svg></span>
@@ -788,6 +788,7 @@ const dX = new Float32Array(DUST_MAX), dY = new Float32Array(DUST_MAX);
 const dVX = new Float32Array(DUST_MAX), dVY = new Float32Array(DUST_MAX);
 const dBorn = new Int32Array(DUST_MAX); // dust step a grain was emitted - young dust can't collapse
 const SPRAY = 2 ** 30;                  // dBorn of weightless spray: born 'in the future', so never mature
+const BELT = SPRAY + 1;                 // same, but drawn rock-tan instead of by speed (solar's asteroid belt)
 let dustN = 0, dustStep = 0;
 
 // host: body the cloud orbits. each grain then gets its own circular orbit (softened, as stepDust pulls) -
@@ -805,7 +806,7 @@ function emitDust(x, y, vx, vy, r, count, spread, host, spray) {
       vx = host.vx - hy * w; vy = host.vy + hx * w;
     }
     dVX[i] = vx + Math.cos(va) * vs; dVY[i] = vy + Math.sin(va) * vs;
-    dBorn[i] = spray ? SPRAY : dustStep;
+    dBorn[i] = spray || dustStep;
   }
 }
 
@@ -960,6 +961,7 @@ function collapseDust() {
 // speed -> color LUT, relative to the dust's mean speed so every scene spans the full ramp.
 // index = 64 * speed/mean: red slow, green at mean, blue fast
 const DUST_LUT = new Uint32Array(256);
+const BELT_LUT = [0xff7fa3bf, 0xff5f7d96, 0xff8c98a6, 0xff4a6078]; // ABGR tans and greys
 let dustVRef = 1; // smoothed mean grain speed
 for (let k = 0; k < 256; k++) {
   const u = k / 64, h = 240 * u / (u + 1);
@@ -986,7 +988,7 @@ function drawDust() {
     sum += v;
     const sx = (dX[i] * z + ox) | 0, sy = (dY[i] * z + oy) | 0;
     if (sx < 0 || sy < 0 || sx >= W || sy >= H) continue;
-    dustBuf[sy * W + sx] = DUST_LUT[Math.min(255, (v * k) | 0)];
+    dustBuf[sy * W + sx] = dBorn[i] === BELT ? BELT_LUT[i & 3] : DUST_LUT[Math.min(255, (v * k) | 0)];
   }
   dustVRef += (sum / dustN - dustVRef) * 0.05; // smoothed so colors don't flicker
   dustCtx.putImageData(dustImg, 0, 0);
@@ -1000,43 +1002,49 @@ function drawDust() {
 // -------- presets --------
 function spawnPreset(name, ox, oy, vox = 0, voy = 0) {
   if (name === 'solar') {
-    // v25: the real solar system - 8 named planets at real eccentricities,
-    // compressed radii. validated headless (physics_notes v9): 6 seeds x 90s,
-    // 0 escapes, max |da/a| < 2%. adjacent giants > 3.5 mutual Hill radii
-    // (a first draft at 620/780 with m=4 each sat at 2.6 - the v12 moons bug).
-    const sunM = 4000;
-    const planets = [
-      { name: 'mercury', a: 80,  e: 0.206, mass: 0.8, radius: 2.6, color: '#b5a99a' },
-      { name: 'venus',   a: 115, e: 0.007, mass: 1.5, radius: 3.8, color: '#e8c89a' },
-      { name: 'earth',   a: 160, e: 0.017, mass: 1.5, radius: 4.0, color: '#5fa6ff' },
-      { name: 'mars',    a: 215, e: 0.093, mass: 1.0, radius: 3.0, color: '#ff7a59' },
-      { name: 'jupiter', a: 330, e: 0.049, mass: 6.0, radius: 9.0, color: '#d9b38c' },
-      { name: 'saturn',  a: 470, e: 0.056, mass: 4.0, radius: 7.5, color: '#e8d8a8', saturnRing: true },
-      { name: 'uranus',  a: 650, e: 0.046, mass: 3.0, radius: 5.5, color: '#9fe8ff' },
-      { name: 'neptune', a: 880, e: 0.009, mass: 3.0, radius: 5.5, color: '#6a7aff' }
+    // v43: true-scale orbits - real distances, eccentricities, mass ratios and period
+    // ratios, planets where they really are today. only the drawn sizes are faked.
+    // AU = 132 makes one earth year 600 steps (10s at 60fps); neptune (~4000u) stays inside CULL_RADIUS.
+    // L0/rate/peri: JPL approximate elements (J2000, deg, deg per century), good 1800-2050.
+    const sunM = 2000, AU = 132, D2R = Math.PI / 180;
+    const T = (Date.now() / 86400000 - 10957.5) / 36525; // centuries since J2000
+    const planets = [ // invM: sun's mass / planet's mass
+      { name: 'mercury', a: 0.3871,  e: 0.2056, L0: 252.250, rate: 149472.674, peri: 77.458,  invM: 6023600, radius: 2.4, color: '#b5a99a' },
+      { name: 'venus',   a: 0.7233,  e: 0.0068, L0: 181.979, rate: 58517.815,  peri: 131.602, invM: 408524,  radius: 3.8, color: '#e8c89a' },
+      { name: 'earth',   a: 1.0000,  e: 0.0167, L0: 100.465, rate: 35999.372,  peri: 102.938, invM: 332946,  radius: 4.0, color: '#5fa6ff' },
+      { name: 'mars',    a: 1.5237,  e: 0.0934, L0: -4.553,  rate: 19140.303,  peri: -23.944, invM: 3098704, radius: 2.8, color: '#ff7a59' },
+      { name: 'jupiter', a: 5.2029,  e: 0.0484, L0: 34.396,  rate: 3034.746,   peri: 14.728,  invM: 1047.35, radius: 14,  color: '#d9b38c' },
+      { name: 'saturn',  a: 9.5367,  e: 0.0539, L0: 49.954,  rate: 1222.494,   peri: 92.599,  invM: 3497.9,  radius: 12,  color: '#e8d8a8', saturnRing: true },
+      { name: 'uranus',  a: 19.1892, e: 0.0473, L0: 313.238, rate: 428.482,    peri: 170.954, invM: 22903,   radius: 8,   color: '#9fe8ff' },
+      { name: 'neptune', a: 30.0699, e: 0.0086, L0: -55.120, rate: 218.459,    peri: 44.965,  invM: 19412,   radius: 7.8, color: '#6a7aff' }
     ];
-    // each planet starts at its own periapsis, random orientation.
     // COM correction: sun absorbs net planet momentum so the system doesn't slide.
     let netPx = 0, netPy = 0;
     const inits = planets.map(p => {
-      const mu = G * (sunM + p.mass);
-      const ang = Math.random() * Math.PI * 2;
-      const rp = p.a * (1 - p.e);
-      const vp = Math.sqrt(mu * (1 + p.e) / rp);
-      const pvx = -Math.sin(ang) * vp, pvy = Math.cos(ang) * vp;
-      netPx += p.mass * pvx; netPy += p.mass * pvy;
-      return { x: Math.cos(ang) * rp, y: Math.sin(ang) * rp, vx: pvx, vy: pvy };
+      const mass = sunM / p.invM, w = p.peri * D2R;
+      const M = ((p.L0 + p.rate * T - p.peri) % 360) * D2R;
+      let E = M;
+      for (let k = 0; k < 8; k++) E -= (E - p.e * Math.sin(E) - M) / (1 - p.e * Math.cos(E)); // kepler's equation
+      const nu = 2 * Math.atan2(Math.sqrt(1 + p.e) * Math.sin(E / 2), Math.sqrt(1 - p.e) * Math.cos(E / 2));
+      const r = p.a * AU * (1 - p.e * Math.cos(E)), th = w + nu;
+      const h = Math.sqrt(G * (sunM + mass) / (p.a * AU * (1 - p.e * p.e)));
+      const vx = -h * (Math.sin(th) + p.e * Math.sin(w)), vy = h * (Math.cos(th) + p.e * Math.cos(w));
+      netPx += mass * vx; netPy += mass * vy;
+      return { x: Math.cos(th) * r, y: Math.sin(th) * r, vx, vy, mass };
     });
-    bodies.push(makeBody(ox, oy, vox - netPx / sunM, voy - netPy / sunM, 'star',
-      { mass: sunM, radius: 16, name: 'sol' }));
+    const sun = makeBody(ox, oy, vox - netPx / sunM, voy - netPy / sunM, 'star',
+      { mass: sunM, radius: 22, name: 'sol' });
+    bodies.push(sun);
     planets.forEach((p, i) => {
-      bodies.push(makeBody(
-        ox + inits[i].x, oy + inits[i].y,
-        vox + inits[i].vx, voy + inits[i].vy,
-        'planet', { color: p.color, radius: p.radius, mass: p.mass,
-                    name: p.name, saturnRing: !!p.saturnRing }
-      ));
+      const s = inits[i];
+      bodies.push(makeBody(ox + s.x, oy + s.y, vox + s.vx, voy + s.vy, 'planet',
+        { color: p.color, radius: p.radius, mass: s.mass, name: p.name, saturnRing: !!p.saturnRing }));
     });
+    // main belt, 2.1-3.3 AU. weightless like spray, so the ring never clumps into planets
+    for (let k = 0; k < 7000; k++) {
+      const a = Math.random() * Math.PI * 2, r = AU * Math.sqrt(2.1 ** 2 + Math.random() * (3.3 ** 2 - 2.1 ** 2));
+      emitDust(ox + Math.cos(a) * r, oy + Math.sin(a) * r, 0, 0, 0, 1, 0.03, sun, BELT);
+    }
   } else if (name === 'tatooine') {
     // v33: Tatooine - circumbinary planet orbiting outside a tight binary pair.
     // two suns, one world, the double-sunset experience. replaces the old binary
@@ -1474,6 +1482,7 @@ function loadPreset(name) {
     // at r=680 around a compact sun-knot), so frame it on load - otherwise it
     // spawns off the edge of a phone screen at zoom 1.
     if (name === 'trisolaris' || name === 'rogue' || name === 'triple' || name === 'kirkwood') zoomToFit();
+    if (name === 'solar') cam.zoom = Math.min(W, H) / 1560; // open on sun-to-jupiter; the outer planets are a pinch away
     if (name === 'dust' || name === 'dustcloud') cam.zoom = Math.min(1, W / 600); // zoomToFit only sees bodies; fit the 260u disk
   }
 }
@@ -1645,7 +1654,7 @@ function physicsStep() {
         const ia = Math.atan2(small.y - big.y, small.x - big.x), ir = big.radius * 1.3;
         emitDust(big.x + Math.cos(ia) * ir, big.y + Math.sin(ia) * ir,
           big.vx + (small.vx - big.vx) * 0.5, big.vy + (small.vy - big.vy) * 0.5,
-          small.radius * 2, Math.min(4000, Math.round(600 * Math.cbrt(small.mass))), relSpeed * 0.3, null, true);
+          small.radius * 2, Math.min(4000, Math.round(600 * Math.cbrt(small.mass))), relSpeed * 0.3, null, SPRAY);
         haptic(15);
         if (big.type !== 'blackhole') {
           if (big.mass > 7000) {
@@ -1698,7 +1707,7 @@ function physicsStep() {
 
           addShatter(b.x, b.y, b.radius, b.color, tidalAngle);
           emitDust(b.x, b.y, b.vx, b.vy, b.radius * 1.5,
-            Math.min(4000, Math.round(800 * Math.cbrt(b.mass))), 0.25, null, true);
+            Math.min(4000, Math.round(800 * Math.cbrt(b.mass))), 0.25, null, SPRAY);
           haptic(25); // strong feedback for dramatic event
 
           for (let k = 0; k < nFrags; k++) {
@@ -2070,7 +2079,7 @@ function render() {
   for (const b of bodies) {
     const [sx, sy] = worldToScreen(b.x, b.y);
     if (sx < -200 || sx > W + 200 || sy < -200 || sy > H + 200) continue;
-    const r = Math.max(0.8, b.radius * cam.zoom);
+    const r = Math.max(b.type === 'planet' ? 1.8 : 0.8, b.radius * cam.zoom); // planets stay findable zoomed out
 
     if (b.glow > 0) {
       const gr = r + b.glow * Math.min(cam.zoom, 1.5);
@@ -2933,7 +2942,7 @@ canvas.addEventListener('wheel', e => {
   e.preventDefault();
   const factor = e.deltaY < 0 ? 1.15 : 0.87;
   const [wx, wy] = screenToWorld(e.clientX, e.clientY);
-  cam.zoom = Math.max(0.04, Math.min(8, cam.zoom * factor));
+  cam.zoom = Math.max(0.03, Math.min(8, cam.zoom * factor));
   const [nwx, nwy] = screenToWorld(e.clientX, e.clientY);
   cam.x += wx - nwx; cam.y += wy - nwy;
 }, { passive: false });
@@ -2974,7 +2983,7 @@ canvas.addEventListener('touchmove', e => {
 
     const factor = d / pinch.dist;
     const [wx, wy] = screenToWorld(cx, cy);
-    cam.zoom = Math.max(0.04, Math.min(8, cam.zoom * factor));
+    cam.zoom = Math.max(0.03, Math.min(8, cam.zoom * factor));
     const [nwx, nwy] = screenToWorld(cx, cy);
     cam.x += wx - nwx; cam.y += wy - nwy;
 
@@ -3203,7 +3212,7 @@ function zoomToFit() {
   cam.x = (minX + maxX) / 2;
   cam.y = (minY + maxY) / 2;
   const spanX = Math.max(200, maxX - minX), spanY = Math.max(200, maxY - minY);
-  cam.zoom = Math.max(0.06, Math.min(3, 0.85 * Math.min(W / spanX, H / spanY)));
+  cam.zoom = Math.max(0.03, Math.min(3, 0.85 * Math.min(W / spanX, H / spanY)));
   followBiggest = false;
   document.getElementById('follow')?.classList.remove('active');
 }

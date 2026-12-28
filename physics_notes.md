@@ -85,7 +85,7 @@ v_trojan = omega * r_from_COM             // tangent to COM, prograde
 
 ## validated scenarios as of v24
 
-- **solar** - sun=3500, planet masses 1 to 18, COM-corrected. Clean over 90s × 6 seeds.
+- **solar** - rebuilt in v43 at true scale (sun=2000, 1 AU=132u, real mass ratios) plus a dust belt. See v43.
 - **binary** - 5.5x Holman-Wiegert margin on circumbinary planets. Stable.
 - **three (figure-8)** - canonical Chenciner-Montgomery initial conditions, mass=1400. Periodic.
 - **rings** - heavy central body + light particles, no mutual gravity issues.
@@ -535,3 +535,22 @@ Gotchas:
 **Emission.** `updateDustStream(now)` runs each frame from `loop()`. Rate = `STREAM_CLOUDS = 2` brush-sized clouds per second (48px brush = ~1450 grains/s). Frame dt is clamped to 50ms so a stalled tab can't dump a burst. Each grain lands at a random point on the segment the finger moved this frame, so a fast stroke paints a band instead of the v38 chain of blobs. Grains get per-grain circular orbits about `findOrbitHost(..., r^2)` like a tapped cloud, and they carry real mass (`dBorn = dustStep`, not spray). It keeps streaming while paused. At `DUST_MAX` it overwrites random grains, which drops their mass (existing behavior).
 
 **Validated** (headless Chromium, real touch events, solar running, 448x998): tap 724 grains; fast fling 724 grains with shared velocity, never streamed; hold 1s = 0 grains at 150ms, 1080 at 1s; painted ring around the sun = 5718 grains as a continuous band; +20s running, total mass 4079.60 -> 4079.60 (grains moving into bodies, none minted); planet hold 0.9s still charges (mass 50).
+
+## v43 - true-scale solar system + asteroid belt
+
+Replaces the v25 compressed config (mercury 80u to neptune 880u, planet masses inflated up to ~500x).
+
+**Real:** semi-major axes, eccentricities, perihelion directions, planet/sun mass ratios, and so every period ratio. Start positions are today's, from JPL approximate elements + Kepler's equation. Checked against pyephem for 2026-12-28: all eight within 0.5 deg (the offset is J2000 vs equinox of date).
+
+**Faked:** drawn sizes (order kept, ratios squashed: jupiter is 3.5x earth, really 11x; at true scale everything but the sun is sub-pixel). No moons: earth's Hill radius is ~1.3u, inside earth's own radius and SOFT. Flat, no inclinations. Engine orbits run clockwise on screen, so this is the view from below the ecliptic.
+
+**Scale choice.** sun=2000, AU=132: earth year = 600 steps = 10s at 60fps. Squeezed from both ends: mercury (51u) gets 145 steps/orbit, just under the 150 rule, and neptune (~4000u) must stay under CULL_RADIUS 5000. SOFT is why mercury's orbit visibly precesses.
+
+**Belt.** 7000 grains, 2.1-3.3 AU, each on its own circular orbit about the sun. Tagged `BELT` (SPRAY + 1): weightless like spray so it can't coalesce into planets, drawn rock-tan. Only the sun and jupiter pull it (saturn is 0.57, under DUST_PULL_MIN). Not serialized, so save/load drops it like all dust.
+
+**Validated** in the real engine (headless Chromium, Roche live, 6 start dates x 600s in gravity mode = 60 earth years each, plus one in snap mode): 9/9 bodies, 0 ejections, 7000/7000 grains every run. Worst |da/a| 2.5% mercury, ~1% outer planets, under 0.3% venus to jupiter. Worst |de| 0.042 (mercury). Belt ends 2.0-3.7 AU, 98% within 2.1-3.4.
+
+**Gotchas.**
+- A tapped planet (m=50) is 26 jupiters here. It orbits fine but tears up the belt.
+- Light planets sit under ROCHE_MIN_MASS, so only jupiter and saturn can shatter. The rest just merge.
+- Planets now draw at >= 1.8px and zoom goes down to 0.03, or the wide view is empty. Load frames sun-to-jupiter; zoom to fit shows all eight.
