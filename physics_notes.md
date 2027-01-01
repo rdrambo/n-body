@@ -554,3 +554,15 @@ Replaces the v25 compressed config (mercury 80u to neptune 880u, planet masses i
 - A tapped planet (m=50) is 26 jupiters here. It orbits fine but tears up the belt.
 - Light planets sit under ROCHE_MIN_MASS, so only jupiter and saturn can shatter. The rest just merge.
 - Planets now draw at >= 1.8px and zoom goes down to 0.03, or the wide view is empty. Load frames sun-to-jupiter; zoom to fit shows all eight.
+
+## v44 - tidal tails
+
+**Story.** Two equal stars swing past each other, each with a dust disk. Same mass, same pass, mirrored pull. The only difference is spin: blue turns the way the stars swing past (prograde), amber turns against it (retrograde). Blue is thrown into long arms, amber mostly holds. A prograde grain keeps pace with the passing star, so the tug adds up; a retrograde one sweeps past it and the tug averages out (Toomre & Toomre 1972). This is what the cut v22 galaxy collision was reaching for - 130 dust bodies per disk read as mush, 9000 tinted grains per disk don't.
+
+**Config.** m=1400 each, bound e=0.6 orbit, closest pass q=200-240 and orbit tilt random per load, start 700 apart inbound. First pass at ~15s, then one every 60-80s. Disks r 45-135 with the softened circular speed. Inner edge is 45 to stay near the 150 steps/orbit rule. Mass under 1500 so the stars draw trails.
+
+**Dust tags.** `BELT + 1` / `BELT + 2`: weightless like the belt, fixed blue / amber tint (`TINT_LUT`), so you can see whose dust went where. Not serialized, like all dust.
+
+**Validated** in the real engine (headless Chromium, Roche live, 12 random loads: 10 gravity, 1 snap, 1 off; 11 x 150s, 1 x 600s): both stars survive, never merge, COM stays put, |dE/E| <= 1.5e-5. Grains more than 200u from their own star, peak in the first 33s: blue 15-19%, amber 0-3%. Grains left at 150s: blue 51-71%, amber 98-100%. At 600s: blue 17%, amber 45% - it wears down over many passes, reload for a fresh one. Step cost is about half the dust disk's.
+
+**Bug found on the way.** `loadPreset` kept the previous scenario's stored accelerations. If the new one had the same body count, its first half-kick used the old forces. Reloading tidal tails moved the orbit energy by up to 8e-3; now <= 1.5e-5. `loadPreset` clears `storedAx/Ay`.

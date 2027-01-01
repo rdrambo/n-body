@@ -565,6 +565,10 @@
       <span class="sig"><svg viewBox="0 0 30 30" fill="none" stroke="currentColor"><circle cx="13" cy="15" r="2.6" fill="currentColor" stroke="none"/><circle cx="13" cy="15" r="7" opacity="0.5"/><circle cx="13" cy="15" r="11" opacity="0.3"/><circle cx="26" cy="6" r="2" fill="currentColor" stroke="none"/><path d="M26 6 L19 11" stroke-dasharray="1.5 2" opacity="0.5"/></svg></span>
       <span class="exp-name">rogue star</span><span class="exp-sub">flyby, raking orbits</span>
     </button>
+    <button class="exp" data-preset="tails">
+      <span class="sig"><svg viewBox="0 0 30 30" fill="none" stroke="currentColor"><circle cx="11" cy="17" r="2.2" fill="currentColor" stroke="none"/><path d="M11 12 C17 11 17 21 10 22 C3 22 2 12 8 4"/><path d="M15 18 C18 18 19 16 20 14" opacity="0.5"/><circle cx="22" cy="11" r="2" fill="currentColor" stroke="none"/><circle cx="22" cy="11" r="4.5" opacity="0.6"/></svg></span>
+      <span class="exp-name">tidal tails</span><span class="exp-sub">spin decides who's torn</span>
+    </button>
     <button class="exp" data-preset="triple">
       <span class="sig"><svg viewBox="0 0 30 30" fill="none" stroke="currentColor"><circle cx="12" cy="15" r="2" fill="currentColor" stroke="none"/><circle cx="18" cy="15" r="1.8" fill="currentColor" stroke="none"/><circle cx="15" cy="15" r="4.5" opacity="0.4"/><circle cx="15" cy="15" r="11"/><circle cx="15" cy="4" r="1.6" fill="currentColor" stroke="none"/></svg></span>
       <span class="exp-name">triple</span><span class="exp-sub">inner pair, outer third</span>
@@ -788,7 +792,7 @@ const dX = new Float32Array(DUST_MAX), dY = new Float32Array(DUST_MAX);
 const dVX = new Float32Array(DUST_MAX), dVY = new Float32Array(DUST_MAX);
 const dBorn = new Int32Array(DUST_MAX); // dust step a grain was emitted - young dust can't collapse
 const SPRAY = 2 ** 30;                  // dBorn of weightless spray: born 'in the future', so never mature
-const BELT = SPRAY + 1;                 // same, but drawn rock-tan instead of by speed (solar's asteroid belt)
+const BELT = SPRAY + 1;                 // same, but drawn in a fixed tint instead of by speed (TINT_LUT). BELT = solar's asteroid belt, +1/+2 = tidal tails disks
 let dustN = 0, dustStep = 0;
 
 // host: body the cloud orbits. each grain then gets its own circular orbit (softened, as stepDust pulls) -
@@ -961,7 +965,9 @@ function collapseDust() {
 // speed -> color LUT, relative to the dust's mean speed so every scene spans the full ramp.
 // index = 64 * speed/mean: red slow, green at mean, blue fast
 const DUST_LUT = new Uint32Array(256);
-const BELT_LUT = [0xff7fa3bf, 0xff5f7d96, 0xff8c98a6, 0xff4a6078]; // ABGR tans and greys
+const TINT_LUT = [0xff7fa3bf, 0xff5f7d96, 0xff8c98a6, 0xff4a6078,  // BELT: tans and greys (all ABGR)
+  0xffffc46b, 0xffe09a3c, 0xffffd99a, 0xffb87830,                  // BELT + 1: blue disk
+  0xff4fa0ff, 0xff3478e0, 0xff86c2ff, 0xff2a5cb0];                 // BELT + 2: amber disk
 let dustVRef = 1; // smoothed mean grain speed
 for (let k = 0; k < 256; k++) {
   const u = k / 64, h = 240 * u / (u + 1);
@@ -988,7 +994,7 @@ function drawDust() {
     sum += v;
     const sx = (dX[i] * z + ox) | 0, sy = (dY[i] * z + oy) | 0;
     if (sx < 0 || sy < 0 || sx >= W || sy >= H) continue;
-    dustBuf[sy * W + sx] = dBorn[i] === BELT ? BELT_LUT[i & 3] : DUST_LUT[Math.min(255, (v * k) | 0)];
+    dustBuf[sy * W + sx] = dBorn[i] >= BELT ? TINT_LUT[(dBorn[i] - BELT) * 4 + (i & 3)] : DUST_LUT[Math.min(255, (v * k) | 0)];
   }
   dustVRef += (sum / dustN - dustVRef) * 0.05; // smoothed so colors don't flicker
   dustCtx.putImageData(dustImg, 0, 0);
@@ -1336,6 +1342,26 @@ function spawnPreset(name, ox, oy, vox = 0, voy = 0) {
     px /= M; py /= M; cx /= M; cy /= M;
     for (const b of bodies) { b.vx -= px - vox; b.vy -= py - voy; b.x -= cx - ox; b.y -= cy - oy; }
 
+  } else if (name === 'tails') {
+    // v44: tidal tails - two equal stars on a bound e=0.6 orbit, each with a dust disk.
+    // the blue disk spins the way the stars swing past each other, the amber one spins against it.
+    // same pass, same pull: blue gets thrown into long arms, amber mostly holds.
+    const m = 1400, e = 0.6, q = 200 + Math.random() * 40, r0 = 700;
+    const pl = q * (1 + e), nu = -Math.acos((pl / r0 - 1) / e), w = -Math.PI / 2 + (Math.random() - 0.5) * 0.5;
+    const h = Math.sqrt(G * 2 * m / pl), th = w + nu;
+    const x = Math.cos(th) * r0 / 2, y = Math.sin(th) * r0 / 2; // half the separation: equal masses, COM at ox, oy
+    const vx = -h * (Math.sin(th) + e * Math.sin(w)) / 2, vy = h * (Math.cos(th) + e * Math.cos(w)) / 2;
+    for (const s of [1, -1]) { // +1 blue spins with the pass, -1 amber against
+      const star = makeBody(ox + s * x, oy + s * y, vox + s * vx, voy + s * vy, 'star',
+        { mass: m, radius: 11, color: s > 0 ? '#8fc4ff' : '#ffb14a' });
+      bodies.push(star);
+      for (let k = 0; k < 9000; k++) {
+        const a = Math.random() * Math.PI * 2, d = Math.sqrt(45 ** 2 + Math.random() * (135 ** 2 - 45 ** 2));
+        const d2 = d * d + SOFT * SOFT, v = s * d * Math.sqrt(G * m / (d2 * Math.sqrt(d2)));
+        emitDust(star.x + Math.cos(a) * d, star.y + Math.sin(a) * d,
+          star.vx - Math.sin(a) * v, star.vy + Math.cos(a) * v, 0, 1, 0.02, null, s > 0 ? BELT + 1 : BELT + 2);
+      }
+    }
   } else if (name === 'rogue') {
     // v34: Rogue star - a settled system disrupted by a fast interloper.
     // the clean version of what galaxy was reaching for: a rival star punches
@@ -1476,6 +1502,7 @@ function loadPreset(name) {
     bodies = []; dustN = 0;
     cam = { x: 0, y: 0, zoom: 1 };
     ejections = 0; // v17: reset ejection counter
+    storedAx = storedAy = null; // else a same-size scenario starts on the last one's forces
     spawnPreset(name, 0, 0);
     setArmed(null);
     // trisolaris orbits much wider than the other scenarios (the world sits
@@ -1483,6 +1510,7 @@ function loadPreset(name) {
     // spawns off the edge of a phone screen at zoom 1.
     if (name === 'trisolaris' || name === 'rogue' || name === 'triple' || name === 'kirkwood') zoomToFit();
     if (name === 'solar') cam.zoom = Math.min(W, H) / 1560; // open on sun-to-jupiter; the outer planets are a pinch away
+    if (name === 'tails') cam.zoom = Math.min(1, W / 900, H / 1100); // room for the arms, not just the stars
     if (name === 'dust' || name === 'dustcloud') cam.zoom = Math.min(1, W / 600); // zoomToFit only sees bodies; fit the 260u disk
   }
 }
@@ -1504,6 +1532,7 @@ function setArmed(name) {
       trisolaris: 'trisolaris',
       tatooine: 'tatooine',
       rogue: 'rogue star',
+      tails: 'tidal tails',
       triple: 'triple',
       kirkwood: 'kirkwood belt'
     };
