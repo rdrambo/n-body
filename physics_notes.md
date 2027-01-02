@@ -566,3 +566,27 @@ Replaces the v25 compressed config (mercury 80u to neptune 880u, planet masses i
 **Validated** in the real engine (headless Chromium, Roche live, 12 random loads: 10 gravity, 1 snap, 1 off; 11 x 150s, 1 x 600s): both stars survive, never merge, COM stays put, |dE/E| <= 1.5e-5. Grains more than 200u from their own star, peak in the first 33s: blue 15-19%, amber 0-3%. Grains left at 150s: blue 51-71%, amber 98-100%. At 600s: blue 17%, amber 45% - it wears down over many passes, reload for a fresh one. Step cost is about half the dust disk's.
 
 **Bug found on the way.** `loadPreset` kept the previous scenario's stored accelerations. If the new one had the same body count, its first half-kick used the old forces. Reloading tidal tails moved the orbit energy by up to 8e-3; now <= 1.5e-5. `loadPreset` clears `storedAx/Ay`.
+
+## v45 - dust pass + framing
+
+**Framing was the bigger problem.** Most pre-dust scenarios opened at zoom 1 or `zoomToFit`, which frames where bodies start, not where they go. Share of bodies on a 412x760 screen over 150s, before -> after: trojans 4% -> 100%, fixed pair 5% -> 100%, moons 44% -> 97-100%, tatooine 70% -> 100%, triple 66-91% -> 100%, trisolaris 50-79% -> 84-94%. `loadPreset` now holds a fixed world half-width per scenario.
+
+**Dust.** All of it is weightless scenery (`BELT + n` tints), placed with `dustRing(host, r0, r1, n, tag, spin)`. Bodies don't feel it.
+
+| scenario | dust | what it shows |
+|---|---|---|
+| tatooine | 12k, r 270-560 about the pair | suns clear the inner edge, planet plows a lane |
+| figure-8 | 6k blue ring, r 330-420 | frame only, 97% still there at 150s |
+| trojans | 4k blue + 4k amber at L4/L5, +-8.6 deg, co-rotating | replaces the 24 asteroids (they merged, 26 -> 19-21 bodies). 8000/8000 still on their own side at 150s |
+| moons | 4k ring at 64-84u round the giant | sun strips it slowly, ~55% left at 150s |
+| kirkwood | 11k, same gaps | replaces 120 asteroids - gaps are now visible at a glance |
+| fixed pair | 9k ring, r 880-990 | replaces 36 asteroids, none lost |
+| trisolaris | 4k disk per sun (blue / amber / red) | whose dust ends up where |
+| rogue star | 14k disk, r 80-600 | the flyby tears a spiral arm out |
+| triple | 7k disk round the outer star, r 35-120 | inner pair tugs arms out of it. No stable spot elsewhere: too close to the pair or to the third star |
+
+**Rogue star is now in the pair's COM frame** (offset +250u, everything at -0.616). Same encounter, but the sun used to be dragged off screen within 30s.
+
+**Bug fixed.** Trisolaris COM-corrected every body on the field, so dropping it with tap to place shoved whatever was already there. Now only its own four.
+
+**Validated** in the real engine (headless Chromium, Roche live, 4 loads x 150s each, gravity mode): original bodies all survive in tatooine, figure-8, trojans, kirkwood, fixed pair, trisolaris, triple. Moons lost one moon in 1 of 4 loads (known). Rogue is destructive by design: 2-5 of 6 left. Step cost 0.1-0.7ms on server CPU. Dust in a busy rogue load can hit `DUST_MAX`, then shatter spray overwrites random grains.
