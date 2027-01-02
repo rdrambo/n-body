@@ -792,7 +792,7 @@ const dX = new Float32Array(DUST_MAX), dY = new Float32Array(DUST_MAX);
 const dVX = new Float32Array(DUST_MAX), dVY = new Float32Array(DUST_MAX);
 const dBorn = new Int32Array(DUST_MAX); // dust step a grain was emitted - young dust can't collapse
 const SPRAY = 2 ** 30;                  // dBorn of weightless spray: born 'in the future', so never mature
-const BELT = SPRAY + 1;                 // same, but drawn in a fixed tint instead of by speed (TINT_LUT). BELT = solar's asteroid belt, +1/+2 = tidal tails disks
+const BELT = SPRAY + 1;                 // same, but drawn in a fixed tint instead of by speed (TINT_LUT). BELT = tan rock, +1 blue, +2 amber, +3 red
 let dustN = 0, dustStep = 0;
 
 // host: body the cloud orbits. each grain then gets its own circular orbit (softened, as stepDust pulls) -
@@ -811,6 +811,17 @@ function emitDust(x, y, vx, vy, r, count, spread, host, spray) {
     }
     dVX[i] = vx + Math.cos(va) * vs; dVY[i] = vy + Math.sin(va) * vs;
     dBorn[i] = spray || dustStep;
+  }
+}
+
+// weightless scenery ring (v45): n tinted grains, each on its own circular orbit about host between r0 and r1.
+// host can be a pseudo-body (binary COM). spin -1 = retrograde
+function dustRing(host, r0, r1, n, tag, spin = 1) {
+  for (let k = 0; k < n; k++) {
+    const a = Math.random() * Math.PI * 2, d = Math.sqrt(r0 * r0 + Math.random() * (r1 * r1 - r0 * r0));
+    const d2 = d * d + SOFT * SOFT, v = spin * d * Math.sqrt(G * host.mass / (d2 * Math.sqrt(d2)));
+    emitDust(host.x + Math.cos(a) * d, host.y + Math.sin(a) * d,
+      host.vx - Math.sin(a) * v, host.vy + Math.cos(a) * v, 0, 1, 0.03, null, tag);
   }
 }
 
@@ -967,7 +978,8 @@ function collapseDust() {
 const DUST_LUT = new Uint32Array(256);
 const TINT_LUT = [0xff7fa3bf, 0xff5f7d96, 0xff8c98a6, 0xff4a6078,  // BELT: tans and greys (all ABGR)
   0xffffc46b, 0xffe09a3c, 0xffffd99a, 0xffb87830,                  // BELT + 1: blue disk
-  0xff4fa0ff, 0xff3478e0, 0xff86c2ff, 0xff2a5cb0];                 // BELT + 2: amber disk
+  0xff4fa0ff, 0xff3478e0, 0xff86c2ff, 0xff2a5cb0,                  // BELT + 2: amber disk
+  0xff5a5cf0, 0xff4246c8, 0xff8a8cff, 0xff3034a0];                 // BELT + 3: red disk
 let dustVRef = 1; // smoothed mean grain speed
 for (let k = 0; k < 256; k++) {
   const u = k / 64, h = 240 * u / (u + 1);
@@ -1047,10 +1059,7 @@ function spawnPreset(name, ox, oy, vox = 0, voy = 0) {
         { color: p.color, radius: p.radius, mass: s.mass, name: p.name, saturnRing: !!p.saturnRing }));
     });
     // main belt, 2.1-3.3 AU. weightless like spray, so the ring never clumps into planets
-    for (let k = 0; k < 7000; k++) {
-      const a = Math.random() * Math.PI * 2, r = AU * Math.sqrt(2.1 ** 2 + Math.random() * (3.3 ** 2 - 2.1 ** 2));
-      emitDust(ox + Math.cos(a) * r, oy + Math.sin(a) * r, 0, 0, 0, 1, 0.03, sun, BELT);
-    }
+    dustRing(sun, 2.1 * AU, 3.3 * AU, 7000, BELT);
   } else if (name === 'tatooine') {
     // v33: Tatooine - circumbinary planet orbiting outside a tight binary pair.
     // two suns, one world, the double-sunset experience. replaces the old binary
@@ -1076,6 +1085,8 @@ function spawnPreset(name, ox, oy, vox = 0, voy = 0) {
       vox + pvx, voy + pvy,
       'planet', { mass: pMass, radius: 6, color: '#d9b07a', name: 'tatooine' }
     ));
+    // v45: starts too close in on purpose - the two suns clear the inner edge, the planet plows a lane
+    dustRing({ x: ox, y: oy, vx: vox, vy: voy, mass: Mstars }, 270, 560, 12000, BELT);
   } else if (name === 'three') {
     // figure-8 choreography (Chenciner & Montgomery, 1993)
     // genuinely periodic, stable 3-body solution. all three masses chase
@@ -1102,6 +1113,7 @@ function spawnPreset(name, ox, oy, vox = 0, voy = 0) {
       vox - 2 * V * vx, voy - 2 * V * vy,
       'star', { mass: m, color: '#5fdfff', radius: 9 }
     ));
+    dustRing({ x: ox, y: oy, vx: vox, vy: voy, mass: 3 * m }, 330, 420, 6000, BELT + 1);
   } else if (name === 'kirkwood') {
     // v36: Kirkwood belt - asteroid belt with gaps at mean-motion resonances.
     // replaces ringed giant. the belt is pre-carved: gaps at 3:1 and 2:1
@@ -1128,20 +1140,10 @@ function spawnPreset(name, ox, oy, vox = 0, voy = 0) {
       ox + jupR, oy, vox, voy + jv,
       'planet', { mass: jupM, radius: 7, color: '#e8a54a', name: 'jupiter' }
     ));
-    // asteroid belt: r=180-380, skip gap zones
-    let placed = 0;
-    while (placed < 120) {
-      const r = 180 + Math.random() * 200;
-      if (inGap(r)) continue;
-      const a = Math.random() * Math.PI * 2;
-      const v = Math.sqrt(G * starM / r);
-      bodies.push(makeBody(
-        ox + Math.cos(a) * r, oy + Math.sin(a) * r,
-        vox - Math.sin(a) * v, voy + Math.cos(a) * v,
-        'asteroid', { mass: 0.15, radius: 1.2 + Math.random() * 0.6 }
-      ));
-      placed++;
-    }
+    // v45: the belt is dust - 120 asteroids were too few to draw a gap, and they merged
+    const star = bodies[bodies.length - 2];
+    for (const [r0, r1] of [[180, gap31 - gapHalf], [gap31 + gapHalf, gap21 - gapHalf], [gap21 + gapHalf, 380]])
+      dustRing(star, r0, r1, Math.round(14000 * (r1 * r1 - r0 * r0) / (380 * 380 - 180 * 180)), BELT);
   } else if (name === 'dust' || name === 'dustcloud') {
     // v41: real dust grains, replacing the v26 stand-in disk of 200 asteroids.
     // every grain starts on its own circular orbit; first pebbles at ~10s (DUST_MATURE).
@@ -1199,28 +1201,16 @@ function spawnPreset(name, ox, oy, vox = 0, voy = 0) {
     // positions are relative to the sun (equilateral triangle vertices),
     // velocities are tangential to orbits around the COM
     const swarms = [
-      { offset:  Math.PI / 3, color: '#5fa6ff' },
-      { offset: -Math.PI / 3, color: '#ff7a59' }
+      { offset:  Math.PI / 3, tag: BELT + 1 },
+      { offset: -Math.PI / 3, tag: BELT + 2 }
     ];
+    // v45: dust instead of 24 asteroids, which merged and were specks at this zoom
     for (const s of swarms) {
-      for (let i = 0; i < 12; i++) {
-        const angJitter = (Math.random() - 0.5) * 0.08;  // ±2.3°
-        const radJitter = (Math.random() - 0.5) * 6;     // ±3 units
-        const a = planetA + s.offset + angJitter;
-        const r = R + radJitter;
-        // position relative to the sun
-        const tx = sx + r * Math.cos(a);
-        const ty = sy + r * Math.sin(a);
-        // velocity tangential to orbit around COM (ox, oy)
-        const dxCom = tx - ox, dyCom = ty - oy;
-        const rCom = Math.sqrt(dxCom * dxCom + dyCom * dyCom);
-        const aCom = Math.atan2(dyCom, dxCom);
-        const va = omega * rCom;
-        bodies.push(makeBody(
-          tx, ty,
-          vox - va * Math.sin(aCom), voy + va * Math.cos(aCom),
-          'asteroid', { mass: 0.3, color: s.color }
-        ));
+      for (let i = 0; i < 4000; i++) {
+        const a = planetA + s.offset + (Math.random() - 0.5) * 0.3; // +-8.6 deg
+        const r = R + (Math.random() - 0.5) * 12;
+        const dx = sx + r * Math.cos(a) - ox, dy = sy + r * Math.sin(a) - oy;
+        emitDust(ox + dx, oy + dy, vox - omega * dy, voy + omega * dx, 0, 1, 0, null, s.tag); // co-rotating
       }
     }
   } else if (name === 'moons') {
@@ -1288,6 +1278,7 @@ function spawnPreset(name, ox, oy, vox = 0, voy = 0) {
         'asteroid', { mass: mn.mass, radius: 2, color: mn.color }
       ));
     }
+    dustRing({ x: p2x, y: p2y, vx: P2vx, vy: P2vy, mass: M2 }, 64, 84, 4000, BELT); // giant's ring, outside the moons
   } else if (name === 'trisolaris') {
     // v31: the chaotic three-body of Liu Cixin's novel - three suns and a
     // single world that endures Stable Eras and Chaotic Eras until it doesn't.
@@ -1338,9 +1329,11 @@ function spawnPreset(name, ox, oy, vox = 0, voy = 0) {
     // COM-correct: zero net momentum + recenter on the spawn point so the
     // system doesn't drift off-frame (and so escape detection stays honest)
     let px = 0, py = 0, cx = 0, cy = 0, M = 0;
-    for (const b of bodies) { px += b.vx * b.mass; py += b.vy * b.mass; cx += b.x * b.mass; cy += b.y * b.mass; M += b.mass; }
+    const own = bodies.slice(-4); // only this system - tap-to-place used to drag everything else along
+    for (const b of own) { px += b.vx * b.mass; py += b.vy * b.mass; cx += b.x * b.mass; cy += b.y * b.mass; M += b.mass; }
     px /= M; py /= M; cx /= M; cy /= M;
-    for (const b of bodies) { b.vx -= px - vox; b.vy -= py - voy; b.x -= cx - ox; b.y -= cy - oy; }
+    for (const b of own) { b.vx -= px - vox; b.vy -= py - voy; b.x -= cx - ox; b.y -= cy - oy; }
+    for (let k = 0; k < 3; k++) dustRing(own[k], 25, 85, 4000, BELT + 1 + k); // v45: a disk per sun - whose dust ends up where
 
   } else if (name === 'tails') {
     // v44: tidal tails - two equal stars on a bound e=0.6 orbit, each with a dust disk.
@@ -1355,12 +1348,7 @@ function spawnPreset(name, ox, oy, vox = 0, voy = 0) {
       const star = makeBody(ox + s * x, oy + s * y, vox + s * vx, voy + s * vy, 'star',
         { mass: m, radius: 11, color: s > 0 ? '#8fc4ff' : '#ffb14a' });
       bodies.push(star);
-      for (let k = 0; k < 9000; k++) {
-        const a = Math.random() * Math.PI * 2, d = Math.sqrt(45 ** 2 + Math.random() * (135 ** 2 - 45 ** 2));
-        const d2 = d * d + SOFT * SOFT, v = s * d * Math.sqrt(G * m / (d2 * Math.sqrt(d2)));
-        emitDust(star.x + Math.cos(a) * d, star.y + Math.sin(a) * d,
-          star.vx - Math.sin(a) * v, star.vy + Math.cos(a) * v, 0, 1, 0.02, null, s > 0 ? BELT + 1 : BELT + 2);
-      }
+      dustRing(star, 45, 135, 9000, s > 0 ? BELT + 1 : BELT + 2, s);
     }
   } else if (name === 'rogue') {
     // v34: Rogue star - a settled system disrupted by a fast interloper.
@@ -1374,6 +1362,8 @@ function spawnPreset(name, ox, oy, vox = 0, voy = 0) {
     // validated headless (12 seeds × 200s, Roche on): sun always survives,
     // rogue always exits, 0-4 planets disrupted. planets alive 0-3 per seed.
     const sunM = 3000;
+    // v45: pair's COM frame, encounter at mid-view - the sun used to get dragged off screen within 30s
+    ox += 250; vox -= 2.2 * 1200 / 4285; // 4285 = everything
     const planetDefs = [
       { r: 130, mass: 8,  radius: 3,  color: '#b5a99a' },  // inner rocky
       { r: 230, mass: 25, radius: 5,  color: '#5fa6ff' },  // middle world
@@ -1398,6 +1388,7 @@ function spawnPreset(name, ox, oy, vox = 0, voy = 0) {
         'planet', { mass: p.mass, radius: p.radius, color: p.color }
       ));
     });
+    dustRing(bodies[bodies.length - 5], 80, 600, 14000, BELT); // v45: the disk shows the rake
     // the interloper: a smaller star on a hyperbolic trajectory approaching
     // from the left. impact parameter randomized so some loads are gentle
     // rakes, others are devastating close passes.
@@ -1459,6 +1450,7 @@ function spawnPreset(name, ox, oy, vox = 0, voy = 0) {
       voy + Math.cos(ao) * omega_o * r_3,
       'star', { mass: m3, radius: 9, color: '#ff8a4a' }
     ));
+    dustRing(bodies[bodies.length - 1], 35, 120, 7000, BELT + 2); // v45: only safe spot for dust here
 
   } else if (name === 'lagrange') {
     // v26 rebuild: pinned pair + circumbinary ring ONLY. the old version
@@ -1475,17 +1467,8 @@ function spawnPreset(name, ox, oy, vox = 0, voy = 0) {
     const sep = 200, m = 2000;
     bodies.push(makeBody(ox - sep, oy, 0, 0, 'star', { mass: m, fixed: true }));
     bodies.push(makeBody(ox + sep, oy, 0, 0, 'star', { mass: m, color: '#ff8a4a', fixed: true }));
-    // wide circumbinary ring - far field is a single 4000 point mass
-    for (let i = 0; i < 36; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const r = 900 + Math.random() * 90;
-      const v = Math.sqrt(G * 2 * m / r);
-      bodies.push(makeBody(
-        ox + Math.cos(a) * r, oy + Math.sin(a) * r,
-        -Math.sin(a) * v, Math.cos(a) * v,
-        'asteroid', { mass: 0.2, radius: 1.5 }
-      ));
-    }
+    // wide circumbinary ring - far field is a single 4000 point mass. v45: dust, was 36 asteroids
+    dustRing({ x: ox, y: oy, vx: 0, vy: 0, mass: 2 * m }, 880, 990, 9000, BELT);
   }
 }
 
@@ -1508,7 +1491,9 @@ function loadPreset(name) {
     // trisolaris orbits much wider than the other scenarios (the world sits
     // at r=680 around a compact sun-knot), so frame it on load - otherwise it
     // spawns off the edge of a phone screen at zoom 1.
-    if (name === 'trisolaris' || name === 'rogue' || name === 'triple' || name === 'kirkwood') zoomToFit();
+    // v45: fixed half-widths. zoomToFit frames where bodies start, not where they go
+    const half = { tatooine: 590, three: 440, trojans: 580, rogue: 850, moons: 620, kirkwood: 580, trisolaris: 720, triple: 500, lagrange: 1020 }[name];
+    if (half) cam.zoom = Math.min(1, W / (2 * half), H / (2 * half + 300));
     if (name === 'solar') cam.zoom = Math.min(W, H) / 1560; // open on sun-to-jupiter; the outer planets are a pinch away
     if (name === 'tails') cam.zoom = Math.min(1, W / 900, H / 1100); // room for the arms, not just the stars
     if (name === 'dust' || name === 'dustcloud') cam.zoom = Math.min(1, W / 600); // zoomToFit only sees bodies; fit the 260u disk
